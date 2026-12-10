@@ -103,6 +103,21 @@ public class ChannelsFragment extends Fragment {
         rvGroups.setLayoutManager(new LinearLayoutManager(getActivity()));
         rvGroups.setAdapter(groupAdapter);
 
+        groupAdapter.setOnGroupLongClick(new Adapters.GroupAdapter.OnGroupLongClick() {
+            @Override
+            public void onGroupLongClick(int position) {
+                if (position >= 0 && position < groupItems.size()) {
+                    showGroupMenu(groupItems.get(position), position);
+                }
+            }
+        });
+        groupAdapter.setOnMoveFinish(new Adapters.GroupAdapter.OnMoveFinish() {
+            @Override
+            public void onMoveFinish() {
+                onMoveFinished();
+            }
+        });
+
         channelAdapter = new Adapters.ChannelAdapter(new Adapters.OnChannelAction() {
             @Override
             public void onClick(Channel channel) {
@@ -153,7 +168,8 @@ public class ChannelsFragment extends Fragment {
         } else {
             add(GROUP_ALL, all.size());
             add(GROUP_FAV, fav.size());
-            for (ChannelGroup g : ChannelRepository.groups()) {
+            // 分组按用户自定义顺序排；隐藏的组仍然列出（灰着），方便再放出来
+            for (ChannelGroup g : ChannelRepository.orderedGroups(Prefs.groupOrder())) {
                 add(g.name, g.channels.size());
             }
         }
@@ -175,7 +191,86 @@ public class ChannelsFragment extends Fragment {
         Adapters.GroupAdapter.Item item = new Adapters.GroupAdapter.Item();
         item.name = name;
         item.count = count;
+        item.hidden = Prefs.isGroupHidden(name);
         groupItems.add(item);
+    }
+
+    /** 分组名上长按 OK：隐藏 / 恢复显示，或者进入排序模式。 */
+    private void showGroupMenu(final Adapters.GroupAdapter.Item item, final int position) {
+        if (getActivity() == null || item == null) {
+            return;
+        }
+        if (GROUP_ALL.equals(item.name) || GROUP_FAV.equals(item.name)) {
+            Ui.toast(getActivity(), "「" + item.name + "」是固定分组，不能隐藏或排序");
+            return;
+        }
+        final boolean hidden = Prefs.isGroupHidden(item.name);
+        String[] actions = {
+                hidden ? "恢复显示「" + item.name + "」" : "隐藏「" + item.name + "」",
+                "调整顺序（上下移动）",
+        };
+        new AlertDialog.Builder(getActivity(), R.style.DialogTheme)
+                .setTitle(item.name + "  " + item.count + " 个频道")
+                .setItems(actions, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            Prefs.setGroupHidden(item.name, !hidden);
+                            rebuild();
+                            Ui.toast(getActivity(), hidden
+                                    ? "已恢复显示，选台菜单里会重新出现"
+                                    : "已隐藏，右键选台菜单里不再出现这个分组");
+                        } else {
+                            beginMoveMode(position);
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 进入排序模式：上下键直接搬动分组，OK / 返回结束。 */
+    private void beginMoveMode(final int position) {
+        if (getActivity() == null) {
+            return;
+        }
+        groupAdapter.setMoveMode(true);
+        tvCount.setText("上下键移动分组 · OK 完成");
+        // 列表刚刷新过一遍，等布局稳定再把焦点送回原来那一项
+        rvGroups.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                RecyclerView.LayoutManager lm = rvGroups.getLayoutManager();
+                if (!(lm instanceof LinearLayoutManager)) {
+                    return;
+                }
+                View v = ((LinearLayoutManager) lm).findViewByPosition(position);
+                if (v != null) {
+                    v.requestFocus();
+                } else {
+                    rvGroups.requestFocus();
+                }
+            }
+        }, 80);
+    }
+
+    private void onMoveFinished() {
+        if (getActivity() == null) {
+            return;
+        }
+        List<String> order = new ArrayList<String>();
+        for (Adapters.GroupAdapter.Item item : groupAdapter.items()) {
+            if (GROUP_ALL.equals(item.name) || GROUP_FAV.equals(item.name)) {
+                continue;
+            }
+            order.add(item.name);
+        }
+        Prefs.setGroupOrder(order);
+        // 让 groupItems 与列表保持一致，后面长按取到的下标才对得上
+        groupItems.clear();
+        groupItems.addAll(groupAdapter.items());
+        tvCount.setText(ChannelRepository.all().size() + " 个频道");
+        Ui.toast(getActivity(), "分组顺序已保存");
     }
 
     private void applyGroup() {

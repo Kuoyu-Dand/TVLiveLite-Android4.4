@@ -46,6 +46,7 @@ import com.mytv.lite.Prefs;
 import com.mytv.lite.R;
 import com.mytv.lite.data.Channel;
 import com.mytv.lite.data.ChannelAlias;
+import com.mytv.lite.data.ChannelGroup;
 import com.mytv.lite.data.ChannelLine;
 import com.mytv.lite.data.ChannelRepository;
 import com.mytv.lite.data.EpgRepository;
@@ -113,7 +114,13 @@ public class PlayerActivity extends AppCompatActivity {
     private TextView tvPanelHint;
     private View vProgress;
     private RecyclerView rvPanel;
+    private RecyclerView rvPanelGroups;
     private Adapters.PanelChannelAdapter panelAdapter;
+    private Adapters.GroupAdapter panelGroupAdapter;
+    /** 面板第一层：全部频道 / 收藏 / 各个分组。 */
+    private final List<Adapters.GroupAdapter.Item> panelGroups =
+            new ArrayList<Adapters.GroupAdapter.Item>();
+    private int panelGroupIndex;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<Runnable> pending = new ArrayList<Runnable>();
@@ -231,6 +238,7 @@ public class PlayerActivity extends AppCompatActivity {
         tvPanelHint = findViewById(R.id.tvPanelHint);
         vProgress = findViewById(R.id.vProgress);
         rvPanel = findViewById(R.id.rvPanel);
+        rvPanelGroups = findViewById(R.id.rvPanelGroups);
 
         root.setOnTouchListener(new View.OnTouchListener() {
             private float downX;
@@ -299,6 +307,26 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void setupPanel() {
+        // 第一层：分组。和「全部频道」页保持一致：全部 / 收藏 / 订阅源里的各分组
+        rvPanelGroups.setLayoutManager(new LinearLayoutManager(this));
+        panelGroupAdapter = new Adapters.GroupAdapter(new Adapters.GroupAdapter.OnGroupClick() {
+            @Override
+            public void onGroupClick(int position) {
+                selectPanelGroup(position, true);
+            }
+        });
+        panelGroupAdapter.setOnGroupFocus(new Adapters.GroupAdapter.OnGroupFocus() {
+            @Override
+            public void onGroupFocus(int position) {
+                // 焦点走到哪一组，右边就显示哪一组——不用按 OK 确认，少一步
+                if (position != panelGroupIndex) {
+                    selectPanelGroup(position, false);
+                }
+            }
+        });
+        rvPanelGroups.setAdapter(panelGroupAdapter);
+
+        // 第二层：分组内的频道
         rvPanel.setLayoutManager(new LinearLayoutManager(this));
         panelAdapter = new Adapters.PanelChannelAdapter(new Adapters.OnChannelAction() {
             @Override
@@ -331,6 +359,216 @@ public class PlayerActivity extends AppCompatActivity {
             }
         });
         rvPanel.setAdapter(panelAdapter);
+    }
+
+    // ---------------- 频道面板：分组 → 频道 ----------------
+
+    private static final String GROUP_ALL = "全部频道";
+    private static final String GROUP_FAV = "收藏";
+
+    /** 重建第一层分组列表，默认停在当前频道所属的那一组。 */
+    private void rebuildPanelGroups() {
+        panelGroups.clear();
+        addPanelGroup(GROUP_ALL, ChannelRepository.all().size());
+        addPanelGroup(GROUP_FAV, ChannelRepository.favorites().size());
+        // 按用户排好的顺序，跳过被隐藏的分组（隐藏只在选台面板生效，「全部频道」页仍能看到）
+        for (ChannelGroup g : ChannelRepository.orderedGroups(Prefs.groupOrder())) {
+            if (Prefs.isGroupHidden(g.name)) {
+                continue;
+            }
+            addPanelGroup(g.name, g.channels.size());
+        }
+        int index = indexOfGroup(currentGroupName());
+        if (index < 0) {
+            index = 0;
+        }
+        panelGroupIndex = index;
+        panelGroupAdapter.submit(panelGroups, index);
+        rvPanelGroups.scrollToPosition(index);
+    }
+
+    private void addPanelGroup(String name, int count) {
+        Adapters.GroupAdapter.Item item = new Adapters.GroupAdapter.Item();
+        item.name = name;
+        item.count = count;
+        panelGroups.add(item);
+    }
+
+    private int indexOfGroup(String name) {
+        for (int i = 0; i < panelGroups.size(); i++) {
+            if (panelGroups.get(i).name.equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 当前频道所在分组；没分组就落到「全部频道」。 */
+    private String currentGroupName() {
+        if (channel == null) {
+            return GROUP_ALL;
+        }
+        String g = channel.groupName;
+        return (g == null || g.trim().isEmpty()) ? GROUP_ALL : g.trim();
+    }
+
+    private void selectPanelGroup(int position, boolean moveFocus) {
+        if (position < 0 || position >= panelGroups.size()) {
+            return;
+        }
+        panelGroupIndex = position;
+        panelGroupAdapter.setSelected(position);
+        fillPanelChannels(true);
+        if (moveFocus) {
+            focusChannelList();
+        }
+    }
+
+    /**
+     * 把选中的分组填进第二层。scrollToCurrent 为 true 时滚到当前播放的台，
+     * 换分组时则从第一条开始看。
+     */
+    private void fillPanelChannels(boolean scrollToCurrent) {
+        String groupName = panelGroups.isEmpty() ? GROUP_ALL : panelGroups.get(panelGroupIndex).name;
+        List<Channel> list = channelsForGroup(groupName, ChannelRepository.all(),
+                ChannelRepository.favorites(), ChannelRepository.groups());
+        String currentKey = channel == null ? null : ChannelAlias.key(channel.standardName);
+        panelAdapter.submit(list, currentKey);
+
+        int target = 0;
+        if (scrollToCurrent) {
+            int current = indexOfCurrent(list);
+            if (current >= 0) {
+                target = current;
+            }
+        }
+        rvPanel.scrollToPosition(target);
+        updatePanelTitle(groupName, list.size());
+    }
+
+    /** 当前正在播的台在列表里的位置，-1 表示不在这个分组里。 */
+    private int indexOfCurrent(List<Channel> list) {
+        if (channel == null) {
+            return -1;
+        }
+        String key = ChannelAlias.key(channel.standardName);
+        for (int i = 0; i < list.size(); i++) {
+            if (ChannelAlias.key(list.get(i).standardName).equals(key)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void updatePanelTitle(String groupName, int count) {
+        if (tvPanelTitle == null) {
+            return;
+        }
+        if (count == 0 && GROUP_FAV.equals(groupName)) {
+            tvPanelTitle.setText("收藏 · 还没有收藏");
+        } else {
+            tvPanelTitle.setText(groupName + "（" + count + "）");
+        }
+        tvPanelTitle.setTextSize(care ? 24 : 16);
+    }
+
+    /**
+     * 分组名 → 频道列表。抽成静态方法纯粹是为了单测能直接喂数据，
+     * 不必真去加载订阅源。
+     */
+    static List<Channel> channelsForGroup(String groupName, List<Channel> all,
+                                          List<Channel> favorites, List<ChannelGroup> groups) {
+        List<Channel> out = new ArrayList<Channel>();
+        if (groupName == null || GROUP_ALL.equals(groupName)) {
+            if (all != null) {
+                out.addAll(all);
+            }
+            return out;
+        }
+        if (GROUP_FAV.equals(groupName)) {
+            if (favorites != null) {
+                out.addAll(favorites);
+            }
+            return out;
+        }
+        if (groups != null) {
+            for (ChannelGroup g : groups) {
+                if (g.name.equals(groupName)) {
+                    out.addAll(g.channels);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    private void focusChannelList() {
+        final int target = Math.max(0, panelAdapter.indexOf(
+                channel == null ? "" : ChannelAlias.key(channel.standardName)));
+        rvPanel.post(new Runnable() {
+            @Override
+            public void run() {
+                RecyclerView.LayoutManager lm = rvPanel.getLayoutManager();
+                if (!(lm instanceof LinearLayoutManager)) {
+                    return;
+                }
+                View v = ((LinearLayoutManager) lm).findViewByPosition(target);
+                if (v == null) {
+                    v = ((LinearLayoutManager) lm).findViewByPosition(0);
+                }
+                if (v != null) {
+                    v.requestFocus();
+                } else {
+                    rvPanel.requestFocus();
+                }
+            }
+        });
+    }
+
+    private void focusGroupList() {
+        rvPanelGroups.post(new Runnable() {
+            @Override
+            public void run() {
+                RecyclerView.LayoutManager lm = rvPanelGroups.getLayoutManager();
+                if (!(lm instanceof LinearLayoutManager)) {
+                    return;
+                }
+                View v = ((LinearLayoutManager) lm).findViewByPosition(panelGroupIndex);
+                if (v == null) {
+                    v = ((LinearLayoutManager) lm).findViewByPosition(0);
+                }
+                if (v != null) {
+                    v.requestFocus();
+                } else {
+                    rvPanelGroups.requestFocus();
+                }
+            }
+        });
+    }
+
+    /** 当前焦点是不是落在第二层（频道列表）里。 */
+    private boolean isChannelListFocused() {
+        return isInside(getCurrentFocus(), rvPanel);
+    }
+
+    private boolean isFirstChannelFocused() {
+        View focus = getCurrentFocus();
+        if (focus == null) {
+            return false;
+        }
+        RecyclerView.ViewHolder holder = rvPanel.findContainingViewHolder(focus);
+        return holder != null && holder.getAdapterPosition() == 0;
+    }
+
+    private static boolean isInside(View view, View parent) {
+        View v = view;
+        while (v != null) {
+            if (v == parent) {
+                return true;
+            }
+            v = v.getParent() instanceof View ? (View) v.getParent() : null;
+        }
+        return false;
     }
 
     // ---------------- 播放内核 ----------------
@@ -582,7 +820,6 @@ public class PlayerActivity extends AppCompatActivity {
         }
         tvChanNo.setText(channel.no());
         tvChanName.setText(channel.name);
-        tvPanelTitle.setText("全部频道（" + ChannelRepository.all().size() + "）");
     }
 
     // ---------------- 界面状态 ----------------
@@ -719,6 +956,17 @@ public class PlayerActivity extends AppCompatActivity {
         if (panelAdapter != null) {
             panelAdapter.setLarge(care);
         }
+        if (panelGroupAdapter != null) {
+            panelGroupAdapter.setLarge(care);
+        }
+        // 分组栏跟着面板一起变宽，否则关怀模式下频道名会被挤成两三个字
+        if (rvPanelGroups != null) {
+            ViewGroup.LayoutParams glp = rvPanelGroups.getLayoutParams();
+            if (glp != null) {
+                glp.width = Ui.dp(this, care ? 150 : 112);
+                rvPanelGroups.setLayoutParams(glp);
+            }
+        }
         if (!care) {
             return;
         }
@@ -729,7 +977,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         tvPanelTitle.setTextSize(24);
         if (tvPanelHint != null) {
-            tvPanelHint.setText("上下键选择 · OK 播放 · 返回关闭");
+            tvPanelHint.setText("上下选分组 · 右键进频道 · 返回关闭");
             tvPanelHint.setTextSize(16);
         }
         tvChanNo.setTextSize(17);
@@ -768,23 +1016,10 @@ public class PlayerActivity extends AppCompatActivity {
             hideBars();
         }
         channelPanel.setVisibility(View.VISIBLE);
-        panelAdapter.submit(ChannelRepository.all(),
-                ChannelAlias.key(channel.standardName));
-        int index = panelAdapter.indexOf(ChannelAlias.key(channel.standardName));
-        rvPanel.scrollToPosition(index);
-        final int target = index;
-        rvPanel.post(new Runnable() {
-            @Override
-            public void run() {
-                RecyclerView.LayoutManager lm = rvPanel.getLayoutManager();
-                if (lm instanceof LinearLayoutManager) {
-                    View v = ((LinearLayoutManager) lm).findViewByPosition(target);
-                    if (v != null) {
-                        v.requestFocus();
-                    }
-                }
-            }
-        });
+        rebuildPanelGroups();
+        fillPanelChannels(true);
+        // 焦点先落在第一层（分组），右键或 OK 进第二层
+        focusGroupList();
     }
 
     private void closePanel() {
@@ -823,9 +1058,29 @@ public class PlayerActivity extends AppCompatActivity {
                 showOptions();
                 return true;
             }
-            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_LEFT) {
-                // 右键呼出、再按一次收起，和“回到画面”的直觉一致
-                closePanel();
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (isChannelListFocused()) {
+                    // 第二层按左：退回第一层分组，不用整个关掉面板
+                    focusGroupList();
+                } else {
+                    // 已经在第一层，再按左就收起面板
+                    closePanel();
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (!isChannelListFocused()) {
+                    focusChannelList();
+                } else {
+                    // 频道列表里再按右：收起面板，和「右键呼出、右键收起」的老习惯一致
+                    closePanel();
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP && isChannelListFocused()
+                    && isFirstChannelFocused()) {
+                // 频道列表第一条再往上，回到分组层，别让焦点乱跳到别的控件
+                focusGroupList();
                 return true;
             }
             return super.dispatchKeyEvent(event);

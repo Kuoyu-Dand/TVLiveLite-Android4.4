@@ -147,7 +147,7 @@
             android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- 右侧频道面板 -->
+    <!-- 右侧频道面板：第一层分组，第二层频道 -->
     <LinearLayout
         android:id="@+id/channelPanel"
         android:layout_width="380dp"
@@ -177,18 +177,33 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="上下选择 · OK 播放 · 返回关闭"
+            android:text="上下选分组 · 右键进频道 · 返回关闭"
             android:textColor="@color/text_tertiary"
             android:textSize="11sp" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvPanel"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginTop="12dp"
             android:layout_weight="1"
-            android:clipToPadding="false"
-            android:scrollbars="none" />
+            android:orientation="horizontal">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPanelGroups"
+                android:layout_width="112dp"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:scrollbars="none" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPanel"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginLeft="8dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:scrollbars="none" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- 加载与错误 -->
