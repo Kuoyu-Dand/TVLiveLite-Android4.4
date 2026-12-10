@@ -23,12 +23,12 @@
 ## 一、下载与产物
 
 直接装：到 [**Releases**](../../releases/latest) 下载最新 `MyTVLite-x.y.z-sdk19-release.apk`，
-拷到 U 盘插到盒子上装，或者 `adb install -r MyTVLite-1.0.5-sdk19-release.apk`。
+拷到 U 盘插到盒子上装，或者 `adb install -r MyTVLite-1.0.9-sdk19-release.apk`。
 
 | 文件 | 说明 |
 | --- | --- |
 | [`Releases`](../../releases/latest) | **推荐**。签名包 + 校验值，版本历史一目了然 |
-| `dist/MyTVLite-1.0.5-sdk19-release.apk` | 仓库内同一份包（克隆后可直接取，5.2 MB） |
+| `dist/MyTVLite-1.0.9-sdk19-release.apk` | 仓库内同一份包（克隆后可直接取，5.2 MB） |
 | `app/` | 完整 Android 工程，可用 Android Studio 直接打开 |
 | `app/mytv-lite.jks` | 签名文件，密码 `mytvlite`，别名 `mytvlite` |
 
