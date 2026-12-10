@@ -179,6 +179,8 @@ public final class Adapters {
         private boolean moveMode;
         /** 长按刚弹过菜单，抬手那一下不要再当成一次点击。 */
         private long suppressClickAt;
+        /** 上一次弹菜单的时刻：遥控器按住不放会一直发 repeat，别连着弹两次。 */
+        private long lastLongClickAt;
         private int selected;
         private boolean large;
 
@@ -390,7 +392,13 @@ public final class Adapters {
             if (position == RecyclerView.NO_POSITION) {
                 return false;
             }
-            suppressClickAt = SystemClock.uptimeMillis();
+            long now = SystemClock.uptimeMillis();
+            if (now - lastLongClickAt < 800) {
+                // 按住不放时 repeatCount 会一路涨到很大，这里只认第一下
+                return true;
+            }
+            lastLongClickAt = now;
+            suppressClickAt = now;
             longClickCallback.onGroupLongClick(position);
             return true;
         }

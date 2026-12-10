@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingLeft="40dp"
+    android:paddingTop="24dp"
+    android:paddingRight="40dp"
+    android:paddingBottom="8dp">
+
+    <ImageView
+        android:id="@+id/ivQr"
+        android:layout_width="240dp"
+        android:layout_height="240dp"
+        android:background="#FFFFFFFF"
+        android:contentDescription="添加源的二维码"
+        android:scaleType="fitCenter" />
+
+    <TextView
+        android:id="@+id/tvQrHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:text="手机连同一个路由器，扫码后在网页里填源地址"
+        android:textColor="@color/text_secondary"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/tvQrUrl"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:textColor="@color/text_tertiary"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tvQrStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:gravity="center"
+        android:text="等待手机提交…"
+        android:textColor="@color/accent"
+        android:textSize="15sp" />
+</LinearLayout>
