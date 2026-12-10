@@ -308,23 +308,27 @@ public final class Adapters {
                     if (event.getAction() != KeyEvent.ACTION_DOWN) {
                         return false;
                     }
-                    // 遥控器长按 OK 不像触屏那样走 performLongClick，只能自己看 repeatCount
-                    if (event.getRepeatCount() == 1 && isConfirmKey(keyCode) && !moveMode) {
-                        return fireLongClick(holder);
-                    }
-                    if (!moveMode) {
+                    if (moveMode) {
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                            return moveAndFocus(holder, -1);
+                        }
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                            return moveAndFocus(holder, 1);
+                        }
+                        if (isConfirmKey(keyCode) || keyCode == KeyEvent.KEYCODE_BACK) {
+                            // OK / 返回：结束排序，顺序已经边移边存了
+                            finishMove();
+                            return true;
+                        }
                         return false;
                     }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                        return moveAndFocus(holder, -1);
+                    // 长按 OK 弹分组菜单；有些盒子的遥控器不发长按重复事件，菜单键也能进
+                    if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO) {
+                        return fireLongClick(holder);
                     }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                        return moveAndFocus(holder, 1);
-                    }
-                    if (isConfirmKey(keyCode) || keyCode == KeyEvent.KEYCODE_BACK) {
-                        // OK / 返回：结束排序，顺序已经边移边存了
-                        finishMove();
-                        return true;
+                    // 遥控器长按 OK 不像触屏那样走 performLongClick，只能自己看 repeatCount
+                    if (event.getRepeatCount() == 1 && isConfirmKey(keyCode)) {
+                        return fireLongClick(holder);
                     }
                     return false;
                 }
