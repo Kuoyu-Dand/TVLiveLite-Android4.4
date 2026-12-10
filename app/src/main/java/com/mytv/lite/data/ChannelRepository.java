@@ -62,6 +62,38 @@ public final class ChannelRepository {
         return applyOrder(groups(), order);
     }
 
+    /**
+     * 排序之后再把被隐藏的分组沉到末尾：隐藏的分组永远压在最后，
+     * 不用用户自己再一路按上下键把它挪下去。
+     */
+    public static List<ChannelGroup> orderedGroups(List<String> order,
+                                                   java.util.Collection<String> hidden) {
+        return sinkHidden(applyOrder(groups(), order), hidden);
+    }
+
+    /** 纯函数：未隐藏的保持原顺序在前，隐藏的按原顺序接在后面。 */
+    public static List<ChannelGroup> sinkHidden(List<ChannelGroup> all,
+                                                java.util.Collection<String> hidden) {
+        if (all == null) {
+            return new ArrayList<ChannelGroup>();
+        }
+        if (hidden == null || hidden.isEmpty()) {
+            return new ArrayList<ChannelGroup>(all);
+        }
+        List<ChannelGroup> out = new ArrayList<ChannelGroup>(all.size());
+        for (ChannelGroup g : all) {
+            if (!hidden.contains(g.name)) {
+                out.add(g);
+            }
+        }
+        for (ChannelGroup g : all) {
+            if (hidden.contains(g.name)) {
+                out.add(g);
+            }
+        }
+        return out;
+    }
+
     /** 排序纯函数：order 里列到的按 order 排，其余保持原顺序接在后面。 */
     public static List<ChannelGroup> applyOrder(List<ChannelGroup> all, List<String> order) {
         List<ChannelGroup> source = all == null ? new ArrayList<ChannelGroup>() : all;

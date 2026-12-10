@@ -44,6 +44,8 @@ public class ChannelsFragment extends Fragment {
     private int mode = MODE_ALL;
     private int selectedGroup = 0;
     private String selectedGroupName = GROUP_ALL;
+    /** 分组菜单开着的时候，长按键的重复事件不要再弹一次菜单。 */
+    private boolean menuShowing;
 
     private RecyclerView rvGroups;
     private RecyclerView rvChannels;
@@ -107,7 +109,7 @@ public class ChannelsFragment extends Fragment {
             @Override
             public void onGroupLongClick(int position) {
                 if (position >= 0 && position < groupItems.size()) {
-                    showGroupMenu(groupItems.get(position), position);
+                    showGroupMenu(groupItems.get(position));
                 }
             }
         });
@@ -168,8 +170,9 @@ public class ChannelsFragment extends Fragment {
         } else {
             add(GROUP_ALL, all.size());
             add(GROUP_FAV, fav.size());
-            // 分组按用户自定义顺序排；隐藏的组仍然列出（灰着），方便再放出来
-            for (ChannelGroup g : ChannelRepository.orderedGroups(Prefs.groupOrder())) {
+            // 分组按用户自定义顺序排，隐藏的组自动沉到最后；仍然列出（灰着），方便再放出来
+            for (ChannelGroup g : ChannelRepository.orderedGroups(
+                    Prefs.groupOrder(), Prefs.hiddenGroups())) {
                 add(g.name, g.channels.size());
             }
         }
@@ -196,8 +199,12 @@ public class ChannelsFragment extends Fragment {
     }
 
     /** 分组名上长按 OK：隐藏 / 恢复显示，或者进入排序模式。 */
-    private void showGroupMenu(final Adapters.GroupAdapter.Item item, final int position) {
+    private void showGroupMenu(final Adapters.GroupAdapter.Item item) {
         if (getActivity() == null || item == null) {
+            return;
+        }
+        if (menuShowing) {
+            // 长按键还在重复触发，菜单已经弹出来了就别再叠一层
             return;
         }
         if (GROUP_ALL.equals(item.name) || GROUP_FAV.equals(item.name)) {
@@ -205,28 +212,59 @@ public class ChannelsFragment extends Fragment {
             return;
         }
         final boolean hidden = Prefs.isGroupHidden(item.name);
+        final String groupName = item.name;
         String[] actions = {
                 hidden ? "恢复显示「" + item.name + "」" : "隐藏「" + item.name + "」",
                 "调整顺序（上下移动）",
         };
+        menuShowing = true;
         new AlertDialog.Builder(getActivity(), R.style.DialogTheme)
                 .setTitle(item.name + "  " + item.count + " 个频道")
                 .setItems(actions, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        // 选完就收菜单：原来要点「取消」或按返回才关，多一步很别扭
+                        dialog.dismiss();
+                        menuShowing = false;
                         if (which == 0) {
-                            Prefs.setGroupHidden(item.name, !hidden);
+                            Prefs.setGroupHidden(groupName, !hidden);
                             rebuild();
                             Ui.toast(getActivity(), hidden
                                     ? "已恢复显示，选台菜单里会重新出现"
-                                    : "已隐藏，右键选台菜单里不再出现这个分组");
+                                    : "已隐藏，已移到分组末尾");
                         } else {
-                            beginMoveMode(position);
+                            // 隐藏状态可能刚变，重建后的下标不一定还是原来那个，按名字重新找
+                            final int index = indexOfGroupItem(groupName);
+                            if (index < 0) {
+                                return;
+                            }
+                            // 等对话框窗口收干净再抢焦点，否则焦点会留在已经消失的窗口上
+                            rvGroups.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    beginMoveMode(index);
+                                }
+                            }, 120);
                         }
                     }
                 })
                 .setNegativeButton("取消", null)
+                .setOnDismissListener(new DialogInterface.OnDismissListener() {
+                    @Override
+                    public void onDismiss(DialogInterface dialog) {
+                        menuShowing = false;
+                    }
+                })
                 .show();
+    }
+
+    private int indexOfGroupItem(String name) {
+        for (int i = 0; i < groupItems.size(); i++) {
+            if (groupItems.get(i).name.equals(name)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** 进入排序模式：上下键直接搬动分组，OK / 返回结束。 */

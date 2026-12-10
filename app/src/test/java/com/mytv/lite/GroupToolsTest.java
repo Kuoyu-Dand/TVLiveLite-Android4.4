@@ -96,4 +96,29 @@ public class GroupToolsTest {
         assertEquals("卫视", out.get(0).name);
         assertEquals("央视", out.get(1).name);
     }
+
+    @Test
+    public void hiddenGroupsShouldSinkToBottom() {
+        List<ChannelGroup> out = ChannelRepository.sinkHidden(groups(), Arrays.asList("卫视"));
+        assertEquals("没隐藏的保持原顺序", "央视", out.get(0).name);
+        assertEquals("地方", out.get(1).name);
+        assertEquals("隐藏的沉到最后", "卫视", out.get(2).name);
+    }
+
+    @Test
+    public void multipleHiddenGroupsShouldKeepRelativeOrder() {
+        List<ChannelGroup> out = ChannelRepository.sinkHidden(groups(),
+                Arrays.asList("地方", "央视"));
+        assertEquals("卫视", out.get(0).name);
+        assertEquals("央视", out.get(1).name);
+        assertEquals("地方", out.get(2).name);
+    }
+
+    @Test
+    public void noHiddenGroupShouldKeepEverythingUntouched() {
+        List<ChannelGroup> out = ChannelRepository.sinkHidden(groups(), null);
+        assertEquals(3, out.size());
+        assertEquals("央视", out.get(0).name);
+        assertEquals("地方", out.get(2).name);
+    }
 }

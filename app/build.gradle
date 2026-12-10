@@ -10,8 +10,8 @@ android {
         minSdk 19
         // 老设备用 targetSdk 28：可继续使用传统存储、无分区存储/通知权限等新限制
         targetSdk 28
-        versionCode 10
-        versionName "1.0.9"
+        versionCode 12
+        versionName "1.0.11"
 
         // ExoPlayer + AppCompat 方法数超过 64K，API 19 需要 legacy multidex
         multiDexEnabled true
@@ -87,6 +87,9 @@ dependencies {
 
     // OkHttp 3.x 支持 API 9+（4.x 需要 API 21+），并自带 TLS1.2 支持
     implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+
+    // 只为了「手机扫码添加源」生成二维码：zxing core 是纯 Java，无 Android 依赖，3.3.x 支持到很老的 API
+    implementation 'com.google.zxing:core:3.3.3'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.11.1'

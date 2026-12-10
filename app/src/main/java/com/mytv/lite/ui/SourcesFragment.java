@@ -4,12 +4,14 @@ import android.app.Activity;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -26,6 +28,7 @@ import com.mytv.lite.data.EpgRepository;
 import com.mytv.lite.data.EpgSource;
 import com.mytv.lite.data.IptvSource;
 import com.mytv.lite.net.Http;
+import com.mytv.lite.net.QrAddServer;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -53,6 +56,9 @@ public class SourcesFragment extends Fragment {
     private int mode = MODE_IPTV;
     private boolean permissionAsked;
     private boolean pendingBrowser;
+    /** 手机扫码添加源时临时开的局域网服务，对话框关掉就停。 */
+    private QrAddServer qrServer;
+    private TextView qrStatus;
 
     private RecyclerView rv;
     private TextView tvTitle;
@@ -108,6 +114,12 @@ public class SourcesFragment extends Fragment {
                 addSource();
             }
         });
+        view.findViewById(R.id.btnQr).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startQrAdd();
+            }
+        });
         view.findViewById(R.id.btnClearCache).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -134,6 +146,13 @@ public class SourcesFragment extends Fragment {
             iptvList.addAll(Prefs.getIptvSources());
         }
         adapter.notifyDataSetChanged();
+    }
+
+    @Override
+    public void onDestroyView() {
+        // 页面走了就别再把端口开着
+        stopQrServer();
+        super.onDestroyView();
     }
 
     private int size() {
@@ -228,6 +247,96 @@ public class SourcesFragment extends Fragment {
     private String shortName(String url) {
         String s = url.replace("http://", "").replace("https://", "");
         return s.length() > 28 ? s.substring(0, 28) + "…" : s;
+    }
+
+    // ---------------- 手机扫码添加 ----------------
+
+    /**
+     * 遥控器上敲一条几十个字符的 m3u 地址太费劲，所以给个手机入口：
+     * 电视开一个只在局域网可见的小网页，把地址做成二维码，手机扫码填完直接存进来。
+     */
+    private void startQrAdd() {
+        final Activity activity = getActivity();
+        if (activity == null || qrServer != null) {
+            return;
+        }
+        if (QrAddServer.localIpv4() == null) {
+            Ui.toast(activity, "没连上路由器：先接好 WiFi 或网线再试");
+            return;
+        }
+        final QrAddServer server = new QrAddServer(new QrAddServer.Listener() {
+            @Override
+            public void onSource(String name, String url) {
+                addFromPhone(name, url);
+            }
+        });
+        if (!server.start() || server.pageUrl() == null) {
+            server.stop();
+            Ui.toast(activity, "局域网服务起不来，换个方式添加吧");
+            return;
+        }
+        qrServer = server;
+        showQrDialog(server);
+    }
+
+    private void showQrDialog(final QrAddServer server) {
+        final Activity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        View content = LayoutInflater.from(activity).inflate(R.layout.dialog_qr_source, null);
+        ImageView qr = (ImageView) content.findViewById(R.id.ivQr);
+        TextView urlText = (TextView) content.findViewById(R.id.tvQrUrl);
+        qrStatus = (TextView) content.findViewById(R.id.tvQrStatus);
+        String pageUrl = server.pageUrl();
+        Bitmap bitmap = QrCode.encode(pageUrl, 600);
+        if (bitmap == null) {
+            // 生成失败也别让流程走不下去，下面还有可手输的地址
+            qr.setVisibility(View.GONE);
+        } else {
+            qr.setImageBitmap(bitmap);
+        }
+        urlText.setText(pageUrl);
+        final boolean epg = mode == MODE_EPG;
+        ((TextView) content.findViewById(R.id.tvQrHint)).setText(epg
+                ? "手机连同一个路由器，扫码后在网页里填节目单地址"
+                : "手机连同一个路由器，扫码后在网页里填源地址");
+        new AlertDialog.Builder(activity, R.style.DialogTheme)
+                .setTitle(epg ? "手机扫码添加节目单源" : "手机扫码添加直播源")
+                .setView(content)
+                .setNegativeButton("关闭", null)
+                .setOnDismissListener(new DialogInterface.OnDismissListener() {
+                    @Override
+                    public void onDismiss(DialogInterface dialog) {
+                        stopQrServer();
+                    }
+                })
+                .show();
+    }
+
+    private void stopQrServer() {
+        qrStatus = null;
+        if (qrServer != null) {
+            qrServer.stop();
+            qrServer = null;
+        }
+    }
+
+    /** 手机那边提交上来的源：直接存盘并刷新，不用再回电视上点确认。 */
+    private void addFromPhone(String name, String url) {
+        if (getActivity() == null) {
+            return;
+        }
+        if (mode == MODE_EPG) {
+            epgList.add(new EpgSource(name, url, true));
+        } else {
+            iptvList.add(new IptvSource(name, url, true, false));
+        }
+        saveAll();
+        if (qrStatus != null) {
+            qrStatus.setText("已添加「" + name + "」\n电视正在刷新，可以继续扫或直接关闭");
+        }
+        Ui.toast(getActivity(), "已添加 " + name);
     }
 
     private void editSource(final int index) {
