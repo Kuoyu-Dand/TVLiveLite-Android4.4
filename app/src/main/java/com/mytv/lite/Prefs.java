@@ -40,6 +40,8 @@ public final class Prefs {
     public static final String K_EPG_SOURCES = "epg_sources";
     public static final String K_FAVORITES = "favorites";
     public static final String K_HISTORY = "history";
+    public static final String K_HIDDEN_GROUPS = "hidden_groups";  // 选台面板里不显示的分组
+    public static final String K_GROUP_ORDER = "group_order";      // 用户自定义的分组先后顺序
 
     private static SharedPreferences sp;
 
@@ -180,6 +182,59 @@ public final class Prefs {
             set.add(standardName);
         }
         putSet(K_FAVORITES, set);
+    }
+
+    // ---------------- 隐藏分组 ----------------
+
+    /**
+     * 被隐藏的分组：只在「全部频道」页里继续列出（带“已隐藏”标注，方便再放出来），
+     * 播放页右键呼出的选台面板里不再出现。
+     */
+    public static LinkedHashSet<String> hiddenGroups() {
+        return getSet(K_HIDDEN_GROUPS);
+    }
+
+    public static boolean isGroupHidden(String name) {
+        return name != null && hiddenGroups().contains(name);
+    }
+
+    public static void setGroupHidden(String name, boolean hidden) {
+        if (name == null || name.trim().isEmpty()) {
+            return;
+        }
+        LinkedHashSet<String> set = hiddenGroups();
+        if (hidden) {
+            set.add(name);
+        } else {
+            set.remove(name);
+        }
+        putSet(K_HIDDEN_GROUPS, set);
+    }
+
+    /** 用户自定义的分组顺序；没出现在这里的分组按订阅源原顺序排在后面。 */
+    public static List<String> groupOrder() {
+        List<String> out = new ArrayList<String>();
+        try {
+            JSONArray arr = new JSONArray(s().getString(K_GROUP_ORDER, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String name = arr.optString(i, "");
+                if (!name.isEmpty()) {
+                    out.add(name);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public static void setGroupOrder(List<String> order) {
+        JSONArray arr = new JSONArray();
+        if (order != null) {
+            for (String name : order) {
+                arr.put(name);
+            }
+        }
+        s().edit().putString(K_GROUP_ORDER, arr.toString()).apply();
     }
 
     public static void pushHistory(String standardName) {

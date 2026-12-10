@@ -1,10 +1,12 @@
 package com.mytv.lite.ui.adapter;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -146,18 +148,81 @@ public final class Adapters {
         public static class Item {
             public String name = "";
             public int count;
+            /** 已隐藏：仍在「全部频道」页灰着列出，方便再放出来；选台面板里不出现。 */
+            public boolean hidden;
         }
 
         public interface OnGroupClick {
             void onGroupClick(int position);
         }
 
+        /** 焦点移到某一组时回调，用来让右侧频道列表跟着走。 */
+        public interface OnGroupFocus {
+            void onGroupFocus(int position);
+        }
+
+        /** 分组上长按 OK：隐藏 / 显示这个组。 */
+        public interface OnGroupLongClick {
+            void onGroupLongClick(int position);
+        }
+
+        /** 排序模式结束（按 OK 或返回），外层据此恢复提示文案。 */
+        public interface OnMoveFinish {
+            void onMoveFinish();
+        }
+
         private final List<Item> items = new ArrayList<Item>();
         private final OnGroupClick callback;
+        private OnGroupFocus focusCallback;
+        private OnGroupLongClick longClickCallback;
+        private OnMoveFinish moveFinishCallback;
+        private boolean moveMode;
+        /** 长按刚弹过菜单，抬手那一下不要再当成一次点击。 */
+        private long suppressClickAt;
         private int selected;
+        private boolean large;
 
         public GroupAdapter(OnGroupClick callback) {
             this.callback = callback;
+        }
+
+        public void setOnGroupFocus(OnGroupFocus callback) {
+            this.focusCallback = callback;
+        }
+
+        public void setOnGroupLongClick(OnGroupLongClick callback) {
+            this.longClickCallback = callback;
+        }
+
+        public void setOnMoveFinish(OnMoveFinish callback) {
+            this.moveFinishCallback = callback;
+        }
+
+        /** 排序模式：上下键直接搬动当前分组，OK / 返回结束。 */
+        public void setMoveMode(boolean moveMode) {
+            if (this.moveMode == moveMode) {
+                return;
+            }
+            this.moveMode = moveMode;
+            notifyDataSetChanged();
+        }
+
+        public boolean isMoveMode() {
+            return moveMode;
+        }
+
+        /** 当前列表顺序，外层据此把顺序存进 Prefs。 */
+        public List<Item> items() {
+            return items;
+        }
+
+        /** 播放页的关怀模式会把这个列表一起放大。 */
+        public void setLarge(boolean large) {
+            if (this.large == large) {
+                return;
+            }
+            this.large = large;
+            notifyDataSetChanged();
         }
 
         public void submit(List<Item> list, int selected) {
@@ -170,8 +235,18 @@ public final class Adapters {
         }
 
         public void setSelected(int index) {
+            if (this.selected == index) {
+                return;
+            }
+            int old = this.selected;
             this.selected = index;
-            notifyDataSetChanged();
+            // 只重绑这两项：整表刷新会把焦点弄丢，遥控器上很致命
+            if (old >= 0 && old < items.size()) {
+                notifyItemChanged(old);
+            }
+            if (index >= 0 && index < items.size()) {
+                notifyItemChanged(index);
+            }
         }
 
         public int selected() {
@@ -189,20 +264,161 @@ public final class Adapters {
         @Override
         public void onBindViewHolder(@NonNull final VH holder, final int position) {
             Item item = items.get(position);
-            String text = item.name;
+            String text = item.hidden ? item.name + "（已隐藏）" : item.name;
             if (item.count > 0) {
                 text = text + "  " + item.count;
             }
             holder.tv.setText(text);
             holder.tv.setSelected(position == selected);
+            applySize(holder.tv);
+            applyDim(holder.tv, item.hidden);
             holder.tv.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    // 排序模式下 OK 是“结束移动”，不切换分组
+                    if (moveMode || SystemClock.uptimeMillis() - suppressClickAt < 700) {
+                        return;
+                    }
                     if (callback != null) {
                         callback.onGroupClick(holder.getAdapterPosition());
                     }
                 }
             });
+            holder.tv.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                @Override
+                public void onFocusChange(View v, boolean hasFocus) {
+                    if (!hasFocus || focusCallback == null) {
+                        return;
+                    }
+                    int position = holder.getAdapterPosition();
+                    if (position != RecyclerView.NO_POSITION) {
+                        focusCallback.onGroupFocus(position);
+                    }
+                }
+            });
+            holder.tv.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    return fireLongClick(holder);
+                }
+            });
+            holder.tv.setOnKeyListener(new View.OnKeyListener() {
+                @Override
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                        return false;
+                    }
+                    // 遥控器长按 OK 不像触屏那样走 performLongClick，只能自己看 repeatCount
+                    if (event.getRepeatCount() == 1 && isConfirmKey(keyCode) && !moveMode) {
+                        return fireLongClick(holder);
+                    }
+                    if (!moveMode) {
+                        return false;
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        return moveAndFocus(holder, -1);
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        return moveAndFocus(holder, 1);
+                    }
+                    if (isConfirmKey(keyCode) || keyCode == KeyEvent.KEYCODE_BACK) {
+                        // OK / 返回：结束排序，顺序已经边移边存了
+                        finishMove();
+                        return true;
+                    }
+                    return false;
+                }
+            });
+        }
+
+        /** 与相邻项交换位置，供排序模式调用。 */
+        public boolean move(int position, int delta) {
+            int to = position + delta;
+            if (position < 0 || position >= items.size() || to < 0 || to >= items.size()) {
+                return false;
+            }
+            Item item = items.remove(position);
+            items.add(to, item);
+            selected = to;
+            notifyItemMoved(position, to);
+            return true;
+        }
+
+        private boolean moveAndFocus(VH holder, int delta) {
+            int from = holder.getAdapterPosition();
+            if (from == RecyclerView.NO_POSITION || !move(from, delta)) {
+                return false;
+            }
+            final int target = from + delta;
+            ViewParent parent = holder.itemView.getParent();
+            if (parent instanceof RecyclerView) {
+                final RecyclerView rv = (RecyclerView) parent;
+                rv.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        RecyclerView.LayoutManager lm = rv.getLayoutManager();
+                        if (lm == null) {
+                            return;
+                        }
+                        View v = lm.findViewByPosition(target);
+                        if (v != null) {
+                            v.requestFocus();
+                        }
+                    }
+                });
+            }
+            return true;
+        }
+
+        private void finishMove() {
+            moveMode = false;
+            notifyDataSetChanged();
+            if (moveFinishCallback != null) {
+                moveFinishCallback.onMoveFinish();
+            }
+        }
+
+        private boolean fireLongClick(VH holder) {
+            if (longClickCallback == null) {
+                return false;
+            }
+            int position = holder.getAdapterPosition();
+            if (position == RecyclerView.NO_POSITION) {
+                return false;
+            }
+            suppressClickAt = SystemClock.uptimeMillis();
+            longClickCallback.onGroupLongClick(position);
+            return true;
+        }
+
+        private static boolean isConfirmKey(int keyCode) {
+            return keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                    || keyCode == KeyEvent.KEYCODE_ENTER
+                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                    || keyCode == KeyEvent.KEYCODE_BUTTON_A;
+        }
+
+        /** 隐藏的组灰掉，一眼能看出它已经被收起来了。 */
+        private void applyDim(TextView tv, boolean dimmed) {
+            Context context = tv.getContext();
+            if (dimmed) {
+                tv.setTextColor(context.getResources().getColor(R.color.text_tertiary));
+            } else {
+                tv.setTextColor(androidx.core.content.ContextCompat.getColorStateList(
+                        context, R.color.group_text));
+            }
+        }
+
+        private void applySize(TextView tv) {
+            Context context = tv.getContext();
+            tv.setTextSize(large ? 19 : 15);
+            int h = Ui.dp(context, large ? 16 : 14);
+            tv.setPadding(h, Ui.dp(context, large ? 15 : 11), h,
+                    Ui.dp(context, large ? 15 : 11));
+            ViewGroup.LayoutParams lp = tv.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).bottomMargin = Ui.dp(context, large ? 8 : 4);
+            }
         }
 
         @Override
@@ -210,7 +426,7 @@ public final class Adapters {
             return items.size();
         }
 
-        static class VH extends RecyclerView.ViewHolder {
+        public static class VH extends RecyclerView.ViewHolder {
             final TextView tv;
 
             VH(View v) {

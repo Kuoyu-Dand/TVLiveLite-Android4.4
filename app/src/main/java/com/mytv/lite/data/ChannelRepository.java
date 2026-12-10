@@ -54,6 +54,37 @@ public final class ChannelRepository {
         }
     }
 
+    /**
+     * 按用户自定义的顺序返回分组：order 里列到的按 order 排，
+     * 没提到的（新订阅源带来的新分组）保持原顺序接在后面。
+     */
+    public static List<ChannelGroup> orderedGroups(List<String> order) {
+        return applyOrder(groups(), order);
+    }
+
+    /** 排序纯函数：order 里列到的按 order 排，其余保持原顺序接在后面。 */
+    public static List<ChannelGroup> applyOrder(List<ChannelGroup> all, List<String> order) {
+        List<ChannelGroup> source = all == null ? new ArrayList<ChannelGroup>() : all;
+        if (order == null || order.isEmpty()) {
+            return new ArrayList<ChannelGroup>(source);
+        }
+        List<ChannelGroup> out = new ArrayList<ChannelGroup>();
+        for (String name : order) {
+            for (ChannelGroup g : source) {
+                if (g.name.equals(name) && !out.contains(g)) {
+                    out.add(g);
+                    break;
+                }
+            }
+        }
+        for (ChannelGroup g : source) {
+            if (!out.contains(g)) {
+                out.add(g);
+            }
+        }
+        return out;
+    }
+
     public static List<Channel> all() {
         synchronized (LOCK) {
             return new ArrayList<Channel>(ALL);
